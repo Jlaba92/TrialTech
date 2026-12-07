@@ -224,6 +224,7 @@ function AboutPage() {
                 </p>
                 <h3>Development</h3>
                 <p>Developed by Joseph LaBarbera.</p>
+                <h3>Version 0.8.0-alpha</h3>
                 <p>TrialTech is an independently developed application.</p>
             </section>
         </>

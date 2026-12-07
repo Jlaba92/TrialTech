@@ -1,5 +1,4 @@
 # TrialTech (Alpha Release)
-- Discrete Trial Training App 
 This folder contains:
 1. The complete React + TypeScript + Vite source project.
 2. CSS packages.

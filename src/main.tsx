@@ -79,7 +79,7 @@ type SavedProgram = {phaseAnnotations?:PhaseAnnotation[];studentId?:string|null;
 type TrialEdit = {trialIndex:number;time:string;before:{correct:boolean;selected:string;prompt:string;voided:boolean};after:{correct:boolean;selected:string;prompt:string;voided:boolean}};
 type SavedSession = {studentId?:string|null;id:string;program:string;programId?:string|null;time:string;trials:Trial[];edits?:TrialEdit[]};
 
-type MediaEntry = {id:string;name:string;kind:'image'|'audio';blob:Blob;category?:Category;categories?:Category[];attributes?:Attributes};
+type MediaEntry = {id:string;name:string;kind:'image'|'audio';blob:Blob;category?:Category;categories?:Category[];attributes?:Attributes;builtinVersion?:number};
 
 
 
@@ -123,7 +123,7 @@ async function mediaDelete(id:string){
 
 
 
-type BackupMedia = {id:string;name:string;kind:'image'|'audio';category?:Category;categories?:Category[];attributes?:Attributes;mime:string;data:string};
+type BackupMedia = {id:string;name:string;kind:'image'|'audio';category?:Category;categories?:Category[];attributes?:Attributes;builtinVersion?:number;mime:string;data:string};
 type DttBackup = {format:'dtt-workspace-backup';version:1|2;createdAt:string;programs:SavedProgram[];sessions:SavedSession[];categories:Category[];media:BackupMedia[];students?:Student[]};
 
 const blobAsDataUrl=(blob:Blob):Promise<string>=>new Promise((resolve,reject)=>{
@@ -455,7 +455,7 @@ function App(){
     const entries=await mediaAll();
     const media:BackupMedia[]=[];
     for(const entry of entries){
-      media.push({id:entry.id,name:entry.name,kind:entry.kind,category:entry.category,categories:entry.categories,attributes:entry.attributes,mime:entry.blob.type,data:await blobAsDataUrl(entry.blob)});
+      media.push({id:entry.id,name:entry.name,kind:entry.kind,category:entry.category,categories:entry.categories,attributes:entry.attributes,builtinVersion:entry.builtinVersion,mime:entry.blob.type,data:await blobAsDataUrl(entry.blob)});
     }
     const backup:DttBackup={format:'dtt-workspace-backup',version:2,students,createdAt:new Date().toISOString(),programs:savedPrograms,sessions:sessionHistory,categories,media};
     const blob=new Blob([JSON.stringify(backup)],{type:'application/json'});
@@ -481,7 +481,7 @@ function App(){
        !raw.media.every(m=>m&&typeof m.id==='string'&&typeof m.name==='string'&&
          (m.kind==='image'||m.kind==='audio')&&typeof m.data==='string'))throw new Error('Invalid backup contents');
     if(raw.version===2&&(!Array.isArray(raw.students)||!raw.students.every(x=>x&&typeof x.id==='string'&&typeof x.name==='string')))throw new Error('Invalid student profiles');
-    const entries:MediaEntry[]=raw.media.map(m=>({id:m.id,name:m.name,kind:m.kind,category:m.category,categories:m.categories,attributes:m.attributes,blob:dataUrlAsBlob(m.data)}));
+    const entries:MediaEntry[]=raw.media.map(m=>({id:m.id,name:m.name,kind:m.kind,category:m.category,categories:m.categories,attributes:m.attributes,builtinVersion:m.builtinVersion,blob:dataUrlAsBlob(m.data)}));
     const confirmed=window.confirm(`Restore backup from ${raw.createdAt||'unknown date'}?\n\nThis REPLACES all current programs, session history, image categories, images and audio on this device.\n\nExport your current workspace first if you want to keep it.`);
     if(!confirmed){setStatus('Restore cancelled; existing data unchanged.');return;}
     // Media is replaced in one IndexedDB transaction. Local settings are written only after it succeeds.
@@ -938,7 +938,7 @@ function App(){
    if(!ready||categoryBusy)return;
    setCategoryBusy(true);
    const added:Stimulus[]=[];
-   let skipped=0,failed=0;
+   let skipped=0,failed=0,updated=0;
    try{
      const base=new URL(import.meta.env.BASE_URL+'stimuli/',window.location.href);
      const response=await fetch(new URL('manifest.json',base),{cache:'no-cache'});
@@ -968,24 +968,32 @@ function App(){
      const strings=(value:unknown):string[]=>Array.isArray(value)?value.filter((v):v is string=>typeof v==='string'&&!!v.trim()):[];
      for(const item of manifest){
        if(!item||typeof item.id!=='string'||!item.id.startsWith('builtin-')||typeof item.name!=='string'||typeof item.path!=='string'){failed++;continue;}
-       if(ids.has(item.id)){skipped++;continue;}
+       const previous=existing.find(e=>e.id===item.id);
+       const isShape=/^builtin-(circle|square|triangle)-(red|green|blue|black|white)(-(light|dark))?-[1-5]$/.test(item.id)&&item.path.startsWith('shapes/');
+       const needsShapeUpdate=isShape&&previous?.kind==='image'&&(previous.builtinVersion??0)<2;
+       if(ids.has(item.id)&&!needsShapeUpdate){skipped++;continue;}
        try{
          const url=new URL(item.path,base);
          if(!url.href.startsWith(base.href))throw new Error('Invalid image path');
-         const result=await fetch(url);
+         const result=await fetch(url,{cache:"no-cache"});
          if(!result.ok)throw new Error('Image HTTP '+result.status);
          const blob=await result.blob();
          if(!blob.type.startsWith('image/'))throw new Error('Not an image');
          const cats=Array.from(new Set(strings(item.categories))).map(c=>categories.find(old=>normalize(old)===normalize(c))??c);
          const attributes:Attributes={[TAG_KEY]:Array.from(new Set([...strings(item.tags),...strings(item.features),...strings(item.functions),...strings(item.classes)]))};
-         const entry:MediaEntry={id:item.id,name:item.name,kind:'image',blob,category:cats[0]??'',categories:cats,attributes};
+         const entry:MediaEntry=needsShapeUpdate&&previous ? {...previous,blob,builtinVersion:2} : {id:item.id,name:item.name,kind:'image',blob,category:cats[0]??'',categories:cats,attributes,...(isShape?{builtinVersion:2}:{})};
          await mediaPut(entry);
          const localUrl=URL.createObjectURL(blob);fileUrls.current.push(localUrl);
-         added.push({id:entry.id,name:entry.name,url:localUrl,category:entry.category??'',categories:cats,attributes});
+         if(needsShapeUpdate){
+           setStimuli(prev=>prev.map(s=>s.id===entry.id?{...s,url:localUrl}:s));
+           updated++;
+         }else{
+           added.push({id:entry.id,name:entry.name,url:localUrl,category:entry.category??'',categories:cats,attributes});
+         }
          ids.add(entry.id);
        }catch(error){failed++;console.error('Built-in stimulus import failed',item.id,error);}
      }
-     setStatus(`Built-in library: ${added.length} imported, ${skipped} already present, ${failed} failed.`);
+     setStatus(`Built-in library: ${added.length} imported, ${updated} updated, ${skipped} already present, ${failed} failed.`);
    }catch(error){setStatus('Built-in library import failed: '+(error instanceof Error?error.message:String(error)));}
    finally{
      setStimuli(prev=>[...prev,...added.filter(x=>!prev.some(y=>y.id===x.id))]);

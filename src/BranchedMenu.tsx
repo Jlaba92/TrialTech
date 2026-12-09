@@ -14,10 +14,12 @@ export default function BranchedMenu({
   items = [] as {
   label: string;
   value?: string;
+  icon?: React.ReactNode;
   children?: {
     value: string;
     label: string;
     icon?: React.ReactNode;
+     children?: {value:string;label:string;icon?:React.ReactNode}[];
   }[];
 }[],
   activeValue,
@@ -52,7 +54,7 @@ export default function BranchedMenu({
   const latest = useRef({});
   latest.current = { onSelect, onToggle };
 
-  const activeSection = items.findIndex(it => it.children?.some(kid => kid.value === active));
+  const activeSection = items.findIndex(it => it.children?.some(kid => kid.value === active || kid.children?.some(child => child.value === active)));
   useLayoutEffect(() => { if (activeSection >= 0) setOpen(prev => prev.has(activeSection) ? prev : new Set([...prev, activeSection])); }, [activeSection]);
   const markerShown = activeSection >= 0 && open.has(activeSection);
   useLayoutEffect(() => {
@@ -123,7 +125,7 @@ export default function BranchedMenu({
     >
       <span ref={markerRef} className="branched-menu__marker" aria-hidden="true" />
       {items.map((item, i) => {
-        const kids = item.children;
+        const kids = item.children?.flatMap(kid => [kid, ...(kid.children ? kid.children.map(child => ({...child, nested:true})) : [])]);
         const isOpen = kids ? open.has(i) : false;
         const leafValue = item.value ?? item.label;
         const leafActive = !kids && leafValue === active;
@@ -141,6 +143,7 @@ export default function BranchedMenu({
               data-active={leafActive ? '' : undefined}
               onClick={() => (kids ? toggle(i) : select(leafValue, item))}
             >
+              {item.icon ? <span className="branched-menu__icon" aria-hidden="true">{renderIcon(item.icon)}</span> : null}
               {item.label}
             </button>
             {kids ? (
@@ -168,7 +171,7 @@ export default function BranchedMenu({
                       <button
                         key={kid.value}
                         type="button"
-                        className="branched-menu__item"
+                        className={`branched-menu__item${kid.nested ? " branched-menu__nested" : ""}`}
                         aria-current={kid.value === active ? 'page' : undefined}
                         data-active={kid.value === active ? '' : undefined}
                         tabIndex={isOpen ? 0 : -1}

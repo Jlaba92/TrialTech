@@ -4,16 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-  "dev": "vite --host 127.0.0.1",
-  "dev:network": "vite --host 0.0.0.0",
-  "build": "tsc -b && vite build",
-  "preview": "vite preview --host 127.0.0.1",
-  "cap:sync": "npm run build && cap sync",
-  "cap:ios": "cap add ios"
+    "dev": "vite --host 127.0.0.1",
+    "dev:network": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "cap:sync": "npm run build && cap sync",
+    "cap:ios": "cap add ios"
   },
   "dependencies": {
     "@capacitor/core": "^7.4.0",
     "@capacitor/ios": "^7.4.0",
+    "gsap": "^3.15.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

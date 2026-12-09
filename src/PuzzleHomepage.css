@@ -1,0 +1,11 @@
+.tt-puzzle-home{position:fixed;inset:0;z-index:10000;background:#101925;display:grid;place-items:center;overflow:hidden;padding:24px;}
+.tt-puzzle-home .tt-puzzle-entry{display:block;width:min(440px,80vw,56vh);padding:0;border:0;background:transparent;box-shadow:none;cursor:pointer;transition:transform .25s ease;}
+.tt-puzzle-entry svg{display:block;width:100%;height:auto;overflow:visible;pointer-events:none;}
+.tt-puzzle-entry:focus-visible{outline:2px solid #a8dfff;outline-offset:8px;}
+.tt-puzzle-pulse{opacity:0;}
+@media(hover:hover){.tt-puzzle-entry:hover{transform:scale(1.025);filter:brightness(1.07);}}
+.tt-puzzle-active .tt-puzzle-entry{animation:tt-enter .75s ease both;pointer-events:none;}
+.tt-puzzle-active .tt-puzzle-pulse{animation:tt-pulse .65s ease-out both;}
+@keyframes tt-pulse{0%{opacity:1;stroke-width:15}100%{opacity:0;stroke-width:2}}
+@keyframes tt-enter{0%{transform:scale(1);opacity:1}35%{transform:scale(1.045);opacity:1}65%{opacity:1}100%{transform:scale(.92);opacity:0}}
+@media(prefers-reduced-motion:reduce){.tt-puzzle-home .tt-puzzle-entry{animation:none;transition:none;transform:none}.tt-star-motion,.tt-puzzle-pulse{display:none}}

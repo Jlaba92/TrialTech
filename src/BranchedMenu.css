@@ -210,3 +210,8 @@
   color: var(--bm-accent);
   font-weight: 600;
 }
+.branched-menu .branched-menu__nested {padding-left:calc(var(--bm-indent) + 18px);font-size:12px;}
+.branched-menu .branched-menu__item[data-active]{background:#e5f5f2!important;}
+@media(max-width:900px){.dtt-mobile-nav:has(.branched-menu){display:block!important;} .dtt-mobile-nav .branched-menu button{border:0;min-height:0;padding-top:0;padding-bottom:0;background:transparent;} .dtt-mobile-nav .branched-menu__item{padding-left:var(--bm-indent);} .dtt-mobile-nav .branched-menu__nested{padding-left:calc(var(--bm-indent) + 18px);}}
+
+.branched-menu .branched-menu__head {display:flex;align-items:center;gap:8px;}

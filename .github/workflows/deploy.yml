@@ -1,4 +1,4 @@
-name: Deploy TrialTechLearning
+name: Deploy TrialTech
 
 on:
   push:

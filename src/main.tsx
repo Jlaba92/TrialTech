@@ -96,7 +96,7 @@ type SavedProgram = {phaseAnnotations?:PhaseAnnotation[];studentId?:string|null;
 type TrialEdit = {trialIndex:number;time:string;before:{correct:boolean;selected:string;prompt:string;voided:boolean};after:{correct:boolean;selected:string;prompt:string;voided:boolean}};
 type SavedSession = {studentId?:string|null;id:string;program:string;programId?:string|null;time:string;trials:Trial[];edits?:TrialEdit[]};
 
-type MediaEntry = {id:string;name:string;kind:'image'|'audio';blob:Blob;category?:Category;categories?:Category[];attributes?:Attributes};
+type MediaEntry = {id:string;name:string;kind:'image'|'audio';blob:Blob;category?:Category;categories?:Category[];attributes?:Attributes;builtinVersion?:number};
 
 
 
@@ -140,7 +140,7 @@ async function mediaDelete(id:string){
 
 
 
-type BackupMedia = {id:string;name:string;kind:'image'|'audio';category?:Category;categories?:Category[];attributes?:Attributes;mime:string;data:string};
+type BackupMedia = {id:string;name:string;kind:'image'|'audio';category?:Category;categories?:Category[];attributes?:Attributes;builtinVersion?:number;mime:string;data:string};
 type DttBackup = {format:'dtt-workspace-backup';version:1|2;createdAt:string;programs:SavedProgram[];sessions:SavedSession[];categories:Category[];media:BackupMedia[];students?:Student[];characteristics?:Characteristic[];tagOverrides?:Record<string,string>;extraTags?:string[]};
 
 const blobAsDataUrl=(blob:Blob):Promise<string>=>new Promise((resolve,reject)=>{
@@ -429,7 +429,7 @@ function App(){
     const entries=await mediaAll();
     const media:BackupMedia[]=[];
     for(const entry of entries){
-      media.push({id:entry.id,name:entry.name,kind:entry.kind,category:entry.category,categories:entry.categories,attributes:entry.attributes,mime:entry.blob.type,data:await blobAsDataUrl(entry.blob)});
+      media.push({id:entry.id,name:entry.name,kind:entry.kind,category:entry.category,categories:entry.categories,attributes:entry.attributes,builtinVersion:entry.builtinVersion,mime:entry.blob.type,data:await blobAsDataUrl(entry.blob)});
     }
     const backup:DttBackup={format:'dtt-workspace-backup',version:2,students,createdAt:new Date().toISOString(),programs:savedPrograms,sessions:sessionHistory,categories,media,characteristics,tagOverrides,extraTags};
     const blob=new Blob([JSON.stringify(backup)],{type:'application/json'});
@@ -455,7 +455,7 @@ function App(){
        !raw.media.every(m=>m&&typeof m.id==='string'&&typeof m.name==='string'&&
          (m.kind==='image'||m.kind==='audio')&&typeof m.data==='string'))throw new Error('Invalid backup contents');
     if(raw.version===2&&(!Array.isArray(raw.students)||!raw.students.every(x=>x&&typeof x.id==='string'&&typeof x.name==='string')))throw new Error('Invalid student profiles');
-    const entries:MediaEntry[]=raw.media.map(m=>({id:m.id,name:m.name,kind:m.kind,category:m.category,categories:m.categories,attributes:m.attributes,blob:dataUrlAsBlob(m.data)}));
+    const entries:MediaEntry[]=raw.media.map(m=>({id:m.id,name:m.name,kind:m.kind,category:m.category,categories:m.categories,attributes:m.attributes,builtinVersion:m.builtinVersion,blob:dataUrlAsBlob(m.data)}));
     const confirmed=window.confirm(`Restore backup from ${raw.createdAt||'unknown date'}?\n\nThis REPLACES all current programs, session history, image categories, images and audio on this device.\n\nExport your current workspace first if you want to keep it.`);
     if(!confirmed){setStatus('Restore cancelled; existing data unchanged.');return;}
     // Media is replaced in one IndexedDB transaction. Local settings are written only after it succeeds.
@@ -923,7 +923,7 @@ function App(){
    if(!ready||categoryBusy)return;
    setCategoryBusy(true);
    const added:Stimulus[]=[];
-   let skipped=0,failed=0;
+   let skipped=0,failed=0,updated=0;
    try{
      const base=new URL(import.meta.env.BASE_URL+'stimuli/',window.location.href);
      const response=await fetch(new URL('manifest.json',base),{cache:'no-cache'});
@@ -953,24 +953,32 @@ function App(){
      const strings=(value:unknown):string[]=>Array.isArray(value)?value.filter((v):v is string=>typeof v==='string'&&!!v.trim()):[];
      for(const item of manifest){
        if(!item||typeof item.id!=='string'||!item.id.startsWith('builtin-')||typeof item.name!=='string'||typeof item.path!=='string'){failed++;continue;}
-       if(ids.has(item.id)){skipped++;continue;}
+       const previous=existing.find(e=>e.id===item.id);
+       const isShape=/^builtin-(circle|square|triangle)-(red|green|blue|black|white)(-(light|dark))?-[1-5]$/.test(item.id)&&item.path.startsWith('shapes/');
+       const needsShapeUpdate=isShape&&previous?.kind==='image'&&(previous.builtinVersion??0)<2;
+       if(ids.has(item.id)&&!needsShapeUpdate){skipped++;continue;}
        try{
          const url=new URL(item.path,base);
          if(!url.href.startsWith(base.href))throw new Error('Invalid image path');
-         const result=await fetch(url);
+         const result=await fetch(url,{cache:"no-cache"});
          if(!result.ok)throw new Error('Image HTTP '+result.status);
          const blob=await result.blob();
          if(!blob.type.startsWith('image/'))throw new Error('Not an image');
          const cats=Array.from(new Set(strings(item.categories))).map(c=>categories.find(old=>normalize(old)===normalize(c))??c);
          const attributes:Attributes={[TAG_KEY]:Array.from(new Set([...strings(item.tags),...strings(item.features),...strings(item.functions),...strings(item.classes)].map(t=>Object.prototype.hasOwnProperty.call(tagOverrides,t)?tagOverrides[t]:t).filter(Boolean)))};
-         const entry:MediaEntry={id:item.id,name:item.name,kind:'image',blob,category:cats[0]??'',categories:cats,attributes};
+         const entry:MediaEntry=needsShapeUpdate&&previous ? {...previous,blob,builtinVersion:2} : {id:item.id,name:item.name,kind:'image',blob,category:cats[0]??'',categories:cats,attributes,...(isShape?{builtinVersion:2}:{})};
          await mediaPut(entry);
          const localUrl=URL.createObjectURL(blob);fileUrls.current.push(localUrl);
-         added.push({id:entry.id,name:entry.name,url:localUrl,category:entry.category??'',categories:cats,attributes});
+         if(needsShapeUpdate){
+           setStimuli(prev=>prev.map(s=>s.id===entry.id?{...s,url:localUrl}:s));
+           updated++;
+         }else{
+           added.push({id:entry.id,name:entry.name,url:localUrl,category:entry.category??'',categories:cats,attributes});
+         }
          ids.add(entry.id);
        }catch(error){failed++;console.error('Built-in stimulus import failed',item.id,error);}
      }
-     setStatus(`Built-in library: ${added.length} imported, ${skipped} already present, ${failed} failed.`);
+     setStatus(`Built-in library: ${added.length} imported, ${updated} updated, ${skipped} already present, ${failed} failed.`);
    }catch(error){setStatus('Built-in library import failed: '+(error instanceof Error?error.message:String(error)));}
    finally{
      setStimuli(prev=>[...prev,...added.filter(x=>!prev.some(y=>y.id===x.id))]);
@@ -1301,6 +1309,13 @@ main:has(.dtt-run-only){max-width:none;width:100%;padding:0;margin:0;min-height:
 main:has(.dtt-run-only) .dtt-shell{display:block;max-width:none;margin:0;padding:0}
 main:has(.dtt-run-only) .dtt-sidebar,main:has(.dtt-run-only) .dtt-mobile-nav,main:has(.dtt-run-only) .dtt-content>header,main:has(.dtt-run-only) footer{display:none!important}
 main:has(.dtt-run-only) .dtt-content{width:100%;max-width:none}
+.dtt-run-only .dtt-target-picker{box-sizing:border-box;width:min(100%,1040px);min-width:0;max-width:1040px;margin:52px auto 16px;padding:clamp(12px,2vw,24px);max-height:calc(100dvh - 100px);display:flex;flex-direction:column;overflow:auto}
+.dtt-target-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:12px 0;padding:4px;min-height:0;overflow-y:auto;flex:0 1 auto}
+.dtt-target-grid>button{width:100%;min-width:0;margin:0;line-height:1.25}
+.dtt-target-picker>button{flex-shrink:0}
+@media(max-width:1100px){.dtt-target-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:850px){.dtt-target-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:540px){.dtt-target-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .dtt-run-only{position:relative;min-height:100dvh;padding:clamp(12px,2.5vw,28px);display:flex;align-items:center;justify-content:center}
 .dtt-end-session{position:absolute;top:clamp(12px,2vw,24px);right:clamp(12px,2vw,24px);z-index:2;min-height:48px}
 .dtt-student-array{width:100%;max-width:1400px;margin:60px auto 0;align-items:center;justify-content:center;gap:clamp(10px,2vw,22px)}
@@ -1498,7 +1513,7 @@ Select a learner before starting trials. Programs, session history and graphs st
  {page==='run'&&<section className="dtt-run-only" aria-label="Active student trial session">
    <button className="secondary dtt-end-session" type="button" onClick={confirmEndSession}>End session</button>
    {therapistMode&&<button className="dtt-therapist-lock" type="button" aria-label="Open teacher controls" title="Open teacher controls" onClick={openTherapist}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></button>}
-   {selectingTarget?<div className="panel" style={{maxWidth:860,margin:'60px auto',padding:24}}><h2>Select Target</h2><p className="hint">Keep this screen out of the learner's view.</p><div role="group" aria-label="Select target for next trial" style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(140px,1fr))",gap:10,margin:"16px 0"}}>{activeRules.map((r,i)=><button key={i} type="button" aria-pressed={manualIndex===String(i)} className={manualIndex===String(i)?"primary":"secondary"} disabled={sessionPaused} style={{minHeight:54,whiteSpace:"normal",overflowWrap:"anywhere",outline:manualIndex===String(i)?"2px solid currentColor":undefined,outlineOffset:2}} onClick={()=>setManualIndex(String(i))}>{[...requiredTags(r),r[FFC_KEY]].filter(Boolean).join(" + ")||ruleLabel(r)}{manualIndex===String(i)?" ✓":""}</button>)}</div><button className="primary full" disabled={manualIndex===''||sessionPaused} onClick={()=>prepare(currentImages,Number(manualIndex))}>Present Trial</button></div>:waitingNext?<div style={{display:"flex",alignItems:"center",justifyContent:"center",minHeight:"60vh",width:"100%"}}><button className="primary" type="button" disabled={audioBusy||sessionPaused} onClick={next}>Next Trial</button></div>:<div className="trial-images dtt-student-array" style={{gridTemplateColumns:`repeat(${array.length<=3?array.length:array.length<=4?2:3}, minmax(0,1fr))`}}>
+   {selectingTarget?<div className="panel dtt-target-picker"><h2>Select Target</h2><p className="hint">Keep this screen out of the learner's view.</p><div role="group" aria-label="Select target for next trial" className="dtt-target-grid">{activeRules.map((r,i)=><button key={i} type="button" aria-pressed={manualIndex===String(i)} className={manualIndex===String(i)?"primary":"secondary"} disabled={sessionPaused} style={{minHeight:54,whiteSpace:"normal",overflowWrap:"anywhere",outline:manualIndex===String(i)?"2px solid currentColor":undefined,outlineOffset:2}} onClick={()=>setManualIndex(String(i))}>{[...requiredTags(r),r[FFC_KEY]].filter(Boolean).join(" + ")||ruleLabel(r)}{manualIndex===String(i)?" ✓":""}</button>)}</div><button className="primary full" disabled={manualIndex===''||sessionPaused} onClick={()=>prepare(currentImages,Number(manualIndex))}>Present Trial</button></div>:waitingNext?<div style={{display:"flex",alignItems:"center",justifyContent:"center",minHeight:"60vh",width:"100%"}}><button className="primary" type="button" disabled={audioBusy||sessionPaused} onClick={next}>Next Trial</button></div>:<div className="trial-images dtt-student-array" style={{gridTemplateColumns:`repeat(${array.length<=3?array.length:array.length<=4?2:3}, minmax(0,1fr))`}}>
      {array.map(s=><button key={s.id} className={'stimulus '+(choice===s.id?'chosen':'')} disabled={choice!==null||sessionPaused} onClick={()=>{void respond(s.id);}} aria-label={s.name}><img src={s.url} alt={s.name}/></button>)}
    </div>}
    {sessionPaused&&!therapistOpen&&<div className="dtt-paused-indicator">Session paused · Tap the lock icon to open controls</div>}
